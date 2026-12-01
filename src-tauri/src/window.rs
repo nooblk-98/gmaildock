@@ -59,6 +59,9 @@ pub fn create(app: &AppHandle, settings: AppSettings) -> tauri::Result<WebviewWi
             .visible(false)
             .inner_size(1200.0, 780.0)
             .min_inner_size(780.0, 540.0)
+            // Let Gmail receive HTML5 drag events. Tauri's native handler replaces WebView2's
+            // handler on Windows, which prevents recipient chips moving between To/Cc/Bcc.
+            .disable_drag_drop_handler()
             .initialization_script_for_all_frames(include_str!("injected.js"))
             .on_page_load(move |window, payload| {
                 if payload.event() != PageLoadEvent::Finished {
