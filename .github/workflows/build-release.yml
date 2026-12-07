@@ -222,6 +222,10 @@ jobs:
 
   audit:
     runs-on: ubuntu-latest
+    # audit-check reports its result as a check run on pushes and tags.
+    permissions:
+      contents: read
+      checks: write
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
