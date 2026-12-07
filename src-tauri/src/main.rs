@@ -43,6 +43,7 @@ fn main() -> tauri::Result<()> {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_window_state::Builder::default()
+                .with_filter(|label| !label.starts_with(window::POPUP_PREFIX))
                 .with_state_flags(
                     StateFlags::SIZE
                         | StateFlags::POSITION
