@@ -1,14 +1,14 @@
 use std::{
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         Arc,
     },
     time::Duration,
 };
 
 use tauri::{
-    webview::{NewWindowResponse, PageLoadEvent},
-    AppHandle, Manager, WebviewWindow,
+    webview::{NewWindowFeatures, NewWindowResponse, PageLoadEvent},
+    AppHandle, Manager, WebviewWindow, Wry,
 };
 
 use crate::{
@@ -22,6 +22,10 @@ pub const GMAIL_URL: &str = "https://mail.google.com/";
 pub const ACCOUNTS_URL: &str =
     "https://accounts.google.com/AccountChooser?service=mail&continue=https://mail.google.com/mail/";
 pub const MINIMIZED_ARG: &str = "--minimized";
+/// Label prefix for pop-up windows GmailDock creates itself; their size is not remembered.
+pub const POPUP_PREFIX: &str = "popup-";
+
+static POPUP_COUNT: AtomicU32 = AtomicU32::new(0);
 
 /// How long to wait for the first page load before showing the window anyway.
 const REVEAL_FALLBACK: Duration = Duration::from_secs(4);
@@ -74,22 +78,8 @@ pub fn create(app: &AppHandle, settings: AppSettings) -> tauri::Result<WebviewWi
                     reveal(&window);
                 }
             })
-            .on_navigation(move |url| {
-                let settings = navigation_app.state::<SettingsStore>().snapshot();
-                if allow_in_app(url, settings.open_external_in_browser) {
-                    return true;
-                }
-                open_externally(url);
-                false
-            })
-            .on_new_window(|url, _| {
-                if is_google_popup(&url) {
-                    NewWindowResponse::Allow
-                } else {
-                    open_externally(&url);
-                    NewWindowResponse::Deny
-                }
-            })
+            .on_navigation(move |url| navigation_allowed(&navigation_app, url))
+            .on_new_window(new_window_handler(app.clone()))
             .on_download(downloads::handle)
             .build()?;
 
@@ -116,6 +106,80 @@ pub fn create(app: &AppHandle, settings: AppSettings) -> tauri::Result<WebviewWi
     Ok(window)
 }
 
+fn navigation_allowed(app: &AppHandle, url: &tauri::Url) -> bool {
+    let settings = app.state::<SettingsStore>().snapshot();
+    if allow_in_app(url, settings.open_external_in_browser) {
+        return true;
+    }
+    open_externally(url);
+    false
+}
+
+fn new_window_handler(
+    app: AppHandle,
+) -> impl Fn(tauri::Url, NewWindowFeatures) -> NewWindowResponse<Wry> + Send + 'static {
+    move |url, features| {
+        let settings = app.state::<SettingsStore>().snapshot();
+        if !allow_in_app_popup(&url, settings.open_external_in_browser) {
+            open_externally(&url);
+            return NewWindowResponse::Deny;
+        }
+        if url.scheme() != "about" {
+            return NewWindowResponse::Allow;
+        }
+        // A blank pop-up gets its real address later, after this check has run. Build the
+        // window ourselves so that later navigation goes through the same link rule.
+        match open_blank_popup(&app, features) {
+            Ok(window) => NewWindowResponse::Create { window },
+            Err(error) => {
+                log::warn!("could not open the pop-up window: {error}");
+                NewWindowResponse::Allow
+            }
+        }
+    }
+}
+
+fn open_blank_popup(app: &AppHandle, features: NewWindowFeatures) -> tauri::Result<WebviewWindow> {
+    let label = format!(
+        "{POPUP_PREFIX}{}",
+        POPUP_COUNT.fetch_add(1, Ordering::Relaxed)
+    );
+    let blank = tauri::Url::parse("about:blank").map_err(std::io::Error::other)?;
+    let navigation_app = app.clone();
+    let navigation_label = label.clone();
+    tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(blank))
+        .window_features(features)
+        .title(WINDOW_TITLE)
+        .on_document_title_changed(|window, title| {
+            let _ = window.set_title(&title);
+        })
+        .on_navigation(move |url| {
+            if navigation_allowed(&navigation_app, url) {
+                return true;
+            }
+            close_if_blank(&navigation_app, &navigation_label);
+            false
+        })
+        .on_new_window(new_window_handler(app.clone()))
+        .on_download(downloads::handle)
+        .build()
+}
+
+/// A pop-up whose first page went to the browser would stay empty, so close it.
+fn close_if_blank(app: &AppHandle, label: &str) {
+    let app = app.clone();
+    let label = label.to_owned();
+    // The window cannot be queried from inside its own navigation callback.
+    std::thread::spawn(move || {
+        let Some(window) = app.get_webview_window(&label) else {
+            return;
+        };
+        if window.url().is_ok_and(|url| url.scheme() == "about") {
+            let _ = window.close();
+        }
+    });
+}
+
 fn reveal(window: &WebviewWindow) {
     let _ = window.show();
     let _ = window.unminimize();
@@ -130,30 +194,113 @@ pub fn allow_in_app(url: &tauri::Url, open_external_in_browser: bool) -> bool {
     if !matches!(url.scheme(), "http" | "https") {
         return false;
     }
-    is_google_host(url.host_str().unwrap_or_default()) || !open_external_in_browser
+    // This callback also sees iframe loads on WebKitGTK and WKWebView, and it cannot
+    // tell them apart from clicks. Keep every Google host in the app and only send
+    // Docs editor pages out, so Gmail's Calendar, Keep, Tasks, Meet and reCAPTCHA
+    // frames keep loading.
+    !open_external_in_browser
+        || (is_google_host(url.host_str().unwrap_or_default()) && !is_docs_editor(url))
 }
 
-pub fn is_google_popup(url: &tauri::Url) -> bool {
+/// New windows (window.open, target=_blank) are where Gmail's email and apps-menu links
+/// land; frame loads never come through here. In-app: Gmail, sign-in and account
+/// switching, attachments. Everything else, including Docs, Drive and Meet, goes to
+/// the browser.
+pub fn allow_in_app_popup(url: &tauri::Url, open_external_in_browser: bool) -> bool {
     if url.scheme() == "about" {
         return url.path() == "blank";
     }
-    matches!(url.scheme(), "http" | "https") && is_google_host(url.host_str().unwrap_or_default())
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    let host = url.host_str().unwrap_or_default();
+    if !open_external_in_browser {
+        return is_google_host(host);
+    }
+    host == "mail.google.com"
+        || host == "accounts.youtube.com"
+        || is_accounts_host(host)
+        || is_legacy_account_url(url, host)
+        || is_attachment_host(host)
+        || is_apps_script_host(host)
+}
+
+/// Docs editor pages: docs.google.com/{document,spreadsheets,presentation,forms}/...
+/// ending in /edit, with the optional /u/<n>/ or /a/<domain>/ prefixes. Preview,
+/// picker and viewer paths are not editor pages.
+fn is_docs_editor(url: &tauri::Url) -> bool {
+    if url.host_str() != Some("docs.google.com") {
+        return false;
+    }
+    let Some(segments) = url.path_segments().map(|segments| {
+        segments
+            .filter(|segment| !segment.is_empty())
+            .collect::<Vec<_>>()
+    }) else {
+        return false;
+    };
+    if segments.last() != Some(&"edit") {
+        return false;
+    }
+    let Some(kind) = segments.iter().position(|segment| {
+        matches!(
+            *segment,
+            "document" | "spreadsheets" | "presentation" | "forms"
+        )
+    }) else {
+        return false;
+    };
+    // The file is identified by /d/<id>/ (or /d/e/<id>/ for Forms) between the kind and
+    // the final /edit. Only the presence of a non-empty segment after /d/ is checked.
+    segments[kind + 1..segments.len() - 1]
+        .windows(2)
+        .any(|pair| pair[0] == "d" && !pair[1].is_empty())
+}
+
+/// accounts.google.com and the country domains used by the SetSID redirect
+/// (accounts.google.lk, accounts.google.co.uk, ...).
+fn is_accounts_host(host: &str) -> bool {
+    host.strip_prefix("accounts.").is_some_and(is_google_domain)
+}
+
+/// Google's older sign-out and sign-in plumbing redirects through
+/// www.google.com/accounts/... and its country domains (www.google.co.uk/accounts/...).
+fn is_legacy_account_url(url: &tauri::Url, host: &str) -> bool {
+    let path = url.path();
+    host.strip_prefix("www.").is_some_and(is_google_domain)
+        && (path == "/accounts" || path.starts_with("/accounts/"))
+}
+
+/// Gmail add-ons run on Apps Script and ask for permission in a pop-up that reports back
+/// to Gmail, so it has to stay in the app: script.google.com and the per-script sandbox
+/// hosts such as n-abc123-0lu-script.googleusercontent.com.
+fn is_apps_script_host(host: &str) -> bool {
+    host == "script.google.com"
+        || host
+            .strip_suffix("-script.googleusercontent.com")
+            .is_some_and(|prefix| {
+                !prefix.is_empty()
+                    && prefix
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            })
+}
+
+fn is_attachment_host(host: &str) -> bool {
+    matches!(
+        host,
+        "mail.googleusercontent.com"
+            | "mail-attachment.googleusercontent.com"
+            | "docs.googleusercontent.com"
+            | "lh3.googleusercontent.com"
+            | "lh4.googleusercontent.com"
+            | "lh5.googleusercontent.com"
+            | "lh6.googleusercontent.com"
+    ) || is_drive_download_host(host)
 }
 
 fn is_google_host(host: &str) -> bool {
-    host == "accounts.youtube.com"
-        || matches!(
-            host,
-            "mail.googleusercontent.com"
-                | "mail-attachment.googleusercontent.com"
-                | "docs.googleusercontent.com"
-                | "lh3.googleusercontent.com"
-                | "lh4.googleusercontent.com"
-                | "lh5.googleusercontent.com"
-                | "lh6.googleusercontent.com"
-        )
-        || is_drive_download_host(host)
-        || is_google_domain(host)
+    host == "accounts.youtube.com" || is_attachment_host(host) || is_google_domain(host)
 }
 
 /// Drive and Docs downloads come from per-file hosts such as doc-0s-8c-docs.googleusercontent.com.
@@ -195,53 +342,114 @@ fn open_externally(url: &tauri::Url) {
 mod tests {
     use tauri::Url;
 
-    use super::{allow_in_app, is_google_popup};
+    use super::{allow_in_app, allow_in_app_popup};
 
     fn url(raw: &str) -> Url {
         Url::parse(raw).expect("valid URL")
     }
 
     #[test]
-    fn google_hosts_stay_in_the_app() {
-        assert!(allow_in_app(
-            &url("https://mail.google.com/mail/u/0/"),
-            true
-        ));
-        assert!(allow_in_app(
-            &url("https://accounts.google.com/AddSession"),
-            true
-        ));
-        assert!(allow_in_app(&url("https://myaccount.google.com/"), true));
-        assert!(allow_in_app(&url("https://www.google.com/"), true));
-        assert!(allow_in_app(&url("about:blank"), true));
-        assert!(allow_in_app(
-            &url("https://mail.googleusercontent.com/attachment"),
-            true
-        ));
-        assert!(allow_in_app(
-            &url("https://mail-attachment.googleusercontent.com/attachment/u/0/"),
-            true
-        ));
-        assert!(allow_in_app(
-            &url("https://doc-0s-8c-docs.googleusercontent.com/docs/securesc/x"),
-            true
-        ));
-        assert!(allow_in_app(
-            &url("https://accounts.youtube.com/accounts/CheckConnection"),
-            true
-        ));
+    fn docs_editor_pages_open_in_the_browser() {
+        for raw in [
+            "https://docs.google.com/document/d/abc123/edit",
+            "https://docs.google.com/document/d/abc123/edit/",
+            "https://docs.google.com/document/d/abc123/edit?usp=sharing",
+            "https://docs.google.com/document/d/abc123/edit#heading=h.1",
+            "https://docs.google.com/document/u/0/d/abc123/edit",
+            "https://docs.google.com/document/u/1/d/abc123/edit",
+            "https://docs.google.com/document/a/example.com/d/abc123/edit",
+            "https://docs.google.com/u/0/document/d/abc123/edit",
+            "https://docs.google.com/a/example.com/document/d/abc123/edit",
+            "https://docs.google.com/spreadsheets/d/abc123/edit",
+            "https://docs.google.com/spreadsheets/u/0/d/abc123/edit",
+            "https://docs.google.com/presentation/d/abc123/edit",
+            "https://docs.google.com/forms/d/abc123/edit",
+            "https://docs.google.com/forms/d/e/abc123/edit",
+            "https://docs.google.com/forms/a/example.com/d/abc123/edit",
+        ] {
+            assert!(!allow_in_app(&url(raw), true), "{raw}");
+        }
     }
 
     #[test]
-    fn google_country_domains_stay_in_the_app() {
+    fn docs_pages_that_are_not_editors_stay_in_the_app() {
         for raw in [
-            "https://accounts.google.lk/accounts/SetSID",
-            "https://www.google.co.uk/",
-            "https://accounts.google.com.au/accounts/SetSID",
-            "https://google.de/",
+            "https://docs.google.com/picker?protocol=gadgets",
+            "https://docs.google.com/viewer?url=https%3A%2F%2Fexample.com%2Fa.pdf&embedded=true",
+            "https://docs.google.com/document/d/abc123/preview",
+            "https://docs.google.com/document/d/abc123/",
+            "https://docs.google.com/document/",
         ] {
             assert!(allow_in_app(&url(raw), true), "{raw}");
-            assert!(is_google_popup(&url(raw)), "{raw}");
+        }
+    }
+
+    #[test]
+    fn google_pages_and_frames_stay_in_the_app() {
+        for raw in [
+            "https://mail.google.com/mail/u/0/",
+            "https://mail.google.com/chat/u/0/",
+            "https://accounts.google.com/AddSession",
+            "https://accounts.google.com/Logout",
+            "https://accounts.google.lk/accounts/SetSID",
+            "https://accounts.google.com.au/accounts/SetSID",
+            "https://accounts.youtube.com/accounts/CheckConnection",
+            "https://myaccount.google.com/",
+            "https://gds.google.com/",
+            "https://ogs.google.com/u/0/widget/app?hl=en",
+            "https://chat.google.com/u/0/frame",
+            "https://contacts.google.com/widget/hovercard/abc123",
+            "https://calendar.google.com/calendar/u/0/r",
+            "https://keep.google.com/u/0/",
+            "https://tasks.google.com/embed/?origin=https%3A%2F%2Fmail.google.com",
+            "https://meet.google.com/abc-defg-hij",
+            "https://www.google.com/",
+            "https://www.google.com/url?q=https%3A%2F%2Fexample.com%2F",
+            "https://www.google.com/recaptcha/api2/anchor?k=x",
+            "https://www.google.co.uk/",
+            "https://google.de/",
+            "https://mail.googleusercontent.com/attachment",
+            "https://mail-attachment.googleusercontent.com/attachment/u/0/",
+            "https://doc-0s-8c-docs.googleusercontent.com/docs/securesc/x",
+            "about:blank",
+        ] {
+            assert!(allow_in_app(&url(raw), true), "{raw}");
+        }
+    }
+
+    #[test]
+    fn popups_only_keep_gmail_and_sign_in() {
+        for raw in [
+            "https://mail.google.com/mail/u/0/?view=cm&fs=1",
+            "https://accounts.google.com/AddSession",
+            "https://accounts.google.lk/accounts/SetSID",
+            "https://accounts.youtube.com/accounts/CheckConnection",
+            "https://www.google.com/accounts/Logout?continue=https%3A%2F%2Fmail.google.com",
+            "https://www.google.co.uk/accounts/Logout",
+            "https://script.google.com/macros/s/abc123/exec",
+            "https://n-abc123-0lu-script.googleusercontent.com/userCodeAppPanel",
+            "https://mail-attachment.googleusercontent.com/attachment/u/0/",
+            "https://doc-0s-8c-docs.googleusercontent.com/docs/securesc/x",
+            "about:blank",
+        ] {
+            assert!(allow_in_app_popup(&url(raw), true), "{raw}");
+        }
+
+        for raw in [
+            "https://docs.google.com/document/d/abc123/edit",
+            "https://docs.google.com/picker?protocol=gadgets",
+            "https://drive.google.com/file/d/abc123/view",
+            "https://meet.google.com/abc-defg-hij",
+            "https://calendar.google.com/calendar/u/0/r",
+            "https://www.google.com/url?q=https%3A%2F%2Fexample.com%2F",
+            "https://www.google.com/",
+            "https://www.google.com/accountsx",
+            "https://-script.googleusercontent.com/",
+            "https://myaccount.google.com/",
+            "https://chat.google.com/u/0/frame",
+            "https://example.com/",
+        ] {
+            assert!(!allow_in_app_popup(&url(raw), true), "{raw}");
         }
     }
 
@@ -258,30 +466,37 @@ mod tests {
             "https://google.com.evil.net/",
             "https://google.example/",
             "https://accounts.google.co.uk.evil.com/",
+            "https://docs.google.com.evil.com/document/d/abc/edit",
+            "https://mail.google.com.evil.com/",
+            "https://mail-google.com/",
+            "https://chat.google.evil.com/",
+            "https://n-abc-script.googleusercontent.com.evil.com/",
+            "https://www.google.com.evil.com/accounts/Logout",
         ] {
             assert!(!allow_in_app(&url(raw), true), "{raw}");
+            assert!(!allow_in_app_popup(&url(raw), true), "{raw}");
         }
     }
 
     #[test]
-    fn external_sites_follow_the_setting() {
+    fn setting_off_keeps_google_pages_in_the_app() {
         assert!(!allow_in_app(&url("https://example.com/"), true));
         assert!(allow_in_app(&url("https://example.com/"), false));
+        assert!(allow_in_app(
+            &url("https://docs.google.com/document/d/abc123/edit"),
+            false
+        ));
+        assert!(allow_in_app_popup(
+            &url("https://calendar.google.com/calendar/u/0/r"),
+            false
+        ));
+        assert!(!allow_in_app_popup(&url("https://example.com/"), false));
     }
 
     #[test]
     fn non_web_navigations_are_never_allowed() {
         assert!(!allow_in_app(&url("file:///etc/passwd"), false));
         assert!(!allow_in_app(&url("data:text/html,hello"), false));
-    }
-
-    #[test]
-    fn google_account_popups_stay_in_app() {
-        assert!(is_google_popup(&url(
-            "https://accounts.google.com/AddSession"
-        )));
-        assert!(is_google_popup(&url("about:blank#login")));
-        assert!(!is_google_popup(&url("https://example.com/")));
-        assert!(!is_google_popup(&url("file:///etc/passwd")));
+        assert!(!allow_in_app_popup(&url("file:///etc/passwd"), false));
     }
 }

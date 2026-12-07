@@ -39,7 +39,7 @@ GmailDock opens [mail.google.com](https://mail.google.com/) in your operating sy
 - Global shortcut to show or hide the window: Ctrl+Shift+G (Cmd+Shift+G on macOS) by default.
 - Starts at login, optionally minimized to the tray.
 - Remembers window size, position, and zoom.
-- Opens non-Google links in your default browser.
+- Opens Docs, Drive, Calendar, and other links from Gmail in your default browser; Gmail, sign-in, and attachments stay in the app.
 
 **Settings and updates in the tray menu**
 - **Preferences**: start at login, start minimized, keep running when closed, new mail notifications, link handling, and automatic update checks.
@@ -62,7 +62,7 @@ Open the tray icon's right-click menu for everyday options, or **Preferences…*
 | Start minimized | Off | Starts in the tray instead of showing the window at login. |
 | Keep running when closed | On | Closing the window hides it to the tray; turn off to quit on close. |
 | New mail notifications | On | Shows a desktop notification when your Inbox unread count increases. |
-| Open links in default browser | On | Non-Google links open in your browser instead of inside GmailDock. |
+| Open links outside Gmail in browser | On | Docs, Drive, Calendar, and other links open in your browser; Gmail, sign-in, and attachments stay in GmailDock. |
 | Check for updates | On | Checks in the background and notifies you; you can install or skip a version. |
 | Zoom | 100% | 50% to 200%; remembered between launches. |
 | Show/hide shortcut | Ctrl+Shift+G (Cmd+Shift+G on macOS) | Global shortcut to show or hide the window. Change or turn it off in Preferences…. |

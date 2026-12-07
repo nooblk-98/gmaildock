@@ -48,7 +48,7 @@ const PREFERENCES: [Preference; 6] = [
     },
     Preference {
         key: "openExternalInBrowser",
-        label: "Open non-Google links in my browser",
+        label: "Open links outside Gmail in my browser",
         field: |s| &mut s.open_external_in_browser,
     },
     Preference {
