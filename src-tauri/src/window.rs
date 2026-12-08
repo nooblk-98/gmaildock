@@ -151,13 +151,21 @@ fn is_gmail_sign_in_url(url: &tauri::Url) -> bool {
         return false;
     }
     let path = url.path();
+    let oauth_path = path == "/signin/oauth"
+        || path.starts_with("/signin/oauth/")
+        || path == "/v3/signin/oauth"
+        || path.starts_with("/v3/signin/oauth/");
+    if oauth_path {
+        return false;
+    }
     let sign_in_path = path.starts_with("/AccountChooser")
         || path == "/ServiceLogin"
         || path.starts_with("/ServiceLogin/")
         || path == "/AddSession"
         || path.starts_with("/AddSession/")
         || path.starts_with("/signin/")
-        || path.starts_with("/v3/signin/");
+        || path.starts_with("/v3/signin/")
+        || path.starts_with("/signup/");
     if !sign_in_path {
         return false;
     }
@@ -170,6 +178,7 @@ fn is_gmail_sign_in_url(url: &tauri::Url) -> bool {
                 })
             });
     continues_to_gmail.unwrap_or(true)
+        && (!path.starts_with("/signup/") || continues_to_gmail == Some(true))
 }
 
 fn navigate_main_window(app: &AppHandle, url: tauri::Url) {
@@ -191,6 +200,8 @@ fn open_blank_popup(app: &AppHandle, features: NewWindowFeatures) -> tauri::Resu
     let blank = tauri::Url::parse("about:blank").map_err(std::io::Error::other)?;
     let navigation_app = app.clone();
     let navigation_label = label.clone();
+    let first_navigation = Arc::new(AtomicBool::new(true));
+    let first_non_about_navigation = Arc::clone(&first_navigation);
     tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(blank))
         .window_features(features)
         .title(WINDOW_TITLE)
@@ -198,7 +209,9 @@ fn open_blank_popup(app: &AppHandle, features: NewWindowFeatures) -> tauri::Resu
             let _ = window.set_title(&title);
         })
         .on_navigation(move |url| {
-            if is_gmail_sign_in_url(url) {
+            let is_first_non_about = url.scheme() == "about"
+                || first_non_about_navigation.swap(false, Ordering::Relaxed);
+            if is_first_non_about && is_gmail_sign_in_url(url) {
                 navigate_main_window(&navigation_app, url.clone());
                 close_if_blank(&navigation_app, &navigation_label);
                 return false;
@@ -546,6 +559,9 @@ mod tests {
     fn gmail_sign_in_popup_urls_are_routed_but_oauth_and_other_returns_are_not() {
         for raw in [
             "https://accounts.google.com/AccountChooser/signinchooser?service=mail",
+            "https://accounts.google.com/AccountChooser/signinchooser?service=mail&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F&flowName=GlifWebSignIn&flowEntry=AccountChooser",
+            "https://accounts.google.com/signup/v2/createaccount?service=mail&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F",
+            "https://accounts.google.com/signup/v2/webcreateaccount?continue=https%3A%2F%2Fmail.google.com%2Fmail%2F",
             "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmail.google.com%2Fmail%2F",
             "https://accounts.google.com/AddSession?continue=https%3A%2F%2Fmail.google.com",
             "https://accounts.google.com/signin/v2/identifier",
@@ -553,6 +569,9 @@ mod tests {
         ] { assert!(is_gmail_sign_in_url(&url(raw)), "{raw}"); }
         for raw in [
             "https://accounts.google.com/o/oauth2/v2/auth?continue=https%3A%2F%2Fmail.google.com",
+            "https://accounts.google.com/signin/oauth/consent?client_id=x",
+            "https://accounts.google.com/v3/signin/oauth/consent?client_id=x",
+            "https://accounts.google.com/signup/v2/createaccount?service=mail",
             "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fevil.example",
             "https://accounts.google.com.evil.com/ServiceLogin",
             "https://accounts.google.com/Logout",
