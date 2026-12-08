@@ -119,6 +119,10 @@ fn new_window_handler(
     app: AppHandle,
 ) -> impl Fn(tauri::Url, NewWindowFeatures) -> NewWindowResponse<Wry> + Send + 'static {
     move |url, features| {
+        if is_gmail_sign_in_url(&url) {
+            navigate_main_window(&app, url);
+            return NewWindowResponse::Deny;
+        }
         let settings = app.state::<SettingsStore>().snapshot();
         if !allow_in_app_popup(&url, settings.open_external_in_browser) {
             open_externally(&url);
@@ -139,6 +143,55 @@ fn new_window_handler(
     }
 }
 
+/// Sign-in pop-ups that are explicitly returning to Gmail belong in the main window.
+fn is_gmail_sign_in_url(url: &tauri::Url) -> bool {
+    if !matches!(url.scheme(), "http" | "https")
+        || !is_accounts_host(url.host_str().unwrap_or_default())
+    {
+        return false;
+    }
+    let path = url.path();
+    let oauth_path = path == "/signin/oauth"
+        || path.starts_with("/signin/oauth/")
+        || path == "/v3/signin/oauth"
+        || path.starts_with("/v3/signin/oauth/");
+    if oauth_path {
+        return false;
+    }
+    let sign_in_path = path.starts_with("/AccountChooser")
+        || path == "/ServiceLogin"
+        || path.starts_with("/ServiceLogin/")
+        || path == "/AddSession"
+        || path.starts_with("/AddSession/")
+        || path.starts_with("/signin/")
+        || path.starts_with("/v3/signin/")
+        || path.starts_with("/signup/");
+    if !sign_in_path {
+        return false;
+    }
+    let continues_to_gmail =
+        url.query_pairs()
+            .find(|(key, _)| key == "continue")
+            .map(|(_, value)| {
+                tauri::Url::parse(&value).is_ok_and(|target| {
+                    target.scheme() == "https" && target.host_str() == Some("mail.google.com")
+                })
+            });
+    continues_to_gmail.unwrap_or(true)
+        && (!path.starts_with("/signup/") || continues_to_gmail == Some(true))
+}
+
+fn navigate_main_window(app: &AppHandle, url: tauri::Url) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Some(window) = app.get_webview_window(LABEL) {
+            if let Err(error) = window.navigate(url) {
+                log::warn!("could not route Gmail sign-in to main window: {error}");
+            }
+        }
+    });
+}
+
 fn open_blank_popup(app: &AppHandle, features: NewWindowFeatures) -> tauri::Result<WebviewWindow> {
     let label = format!(
         "{POPUP_PREFIX}{}",
@@ -147,6 +200,8 @@ fn open_blank_popup(app: &AppHandle, features: NewWindowFeatures) -> tauri::Resu
     let blank = tauri::Url::parse("about:blank").map_err(std::io::Error::other)?;
     let navigation_app = app.clone();
     let navigation_label = label.clone();
+    let first_navigation = Arc::new(AtomicBool::new(true));
+    let first_non_about_navigation = Arc::clone(&first_navigation);
     tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(blank))
         .window_features(features)
         .title(WINDOW_TITLE)
@@ -154,6 +209,13 @@ fn open_blank_popup(app: &AppHandle, features: NewWindowFeatures) -> tauri::Resu
             let _ = window.set_title(&title);
         })
         .on_navigation(move |url| {
+            let is_first_non_about = url.scheme() == "about"
+                || first_non_about_navigation.swap(false, Ordering::Relaxed);
+            if is_first_non_about && is_gmail_sign_in_url(url) {
+                navigate_main_window(&navigation_app, url.clone());
+                close_if_blank(&navigation_app, &navigation_label);
+                return false;
+            }
             if navigation_allowed(&navigation_app, url) {
                 return true;
             }
@@ -342,7 +404,7 @@ fn open_externally(url: &tauri::Url) {
 mod tests {
     use tauri::Url;
 
-    use super::{allow_in_app, allow_in_app_popup};
+    use super::{allow_in_app, allow_in_app_popup, is_gmail_sign_in_url};
 
     fn url(raw: &str) -> Url {
         Url::parse(raw).expect("valid URL")
@@ -491,6 +553,30 @@ mod tests {
             false
         ));
         assert!(!allow_in_app_popup(&url("https://example.com/"), false));
+    }
+
+    #[test]
+    fn gmail_sign_in_popup_urls_are_routed_but_oauth_and_other_returns_are_not() {
+        for raw in [
+            "https://accounts.google.com/AccountChooser/signinchooser?service=mail",
+            "https://accounts.google.com/AccountChooser/signinchooser?service=mail&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F&flowName=GlifWebSignIn&flowEntry=AccountChooser",
+            "https://accounts.google.com/signup/v2/createaccount?service=mail&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F",
+            "https://accounts.google.com/signup/v2/webcreateaccount?continue=https%3A%2F%2Fmail.google.com%2Fmail%2F",
+            "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmail.google.com%2Fmail%2F",
+            "https://accounts.google.com/AddSession?continue=https%3A%2F%2Fmail.google.com",
+            "https://accounts.google.com/signin/v2/identifier",
+            "https://accounts.google.com/v3/signin/identifier",
+        ] { assert!(is_gmail_sign_in_url(&url(raw)), "{raw}"); }
+        for raw in [
+            "https://accounts.google.com/o/oauth2/v2/auth?continue=https%3A%2F%2Fmail.google.com",
+            "https://accounts.google.com/signin/oauth/consent?client_id=x",
+            "https://accounts.google.com/v3/signin/oauth/consent?client_id=x",
+            "https://accounts.google.com/signup/v2/createaccount?service=mail",
+            "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fevil.example",
+            "https://accounts.google.com.evil.com/ServiceLogin",
+            "https://accounts.google.com/Logout",
+            "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmail.google.com.evil.com",
+        ] { assert!(!is_gmail_sign_in_url(&url(raw)), "{raw}"); }
     }
 
     #[test]
