@@ -119,7 +119,7 @@ fn new_window_handler(
     app: AppHandle,
 ) -> impl Fn(tauri::Url, NewWindowFeatures) -> NewWindowResponse<Wry> + Send + 'static {
     move |url, features| {
-        if is_gmail_sign_in_url(&url) {
+        if belongs_in_main_window(&url) {
             navigate_main_window(&app, url);
             return NewWindowResponse::Deny;
         }
@@ -141,6 +141,32 @@ fn new_window_handler(
             }
         }
     }
+}
+
+/// Pop-ups that replace what the main window shows instead of adding a window of their own:
+/// signing in and switching between signed-in accounts.
+fn belongs_in_main_window(url: &tauri::Url) -> bool {
+    is_gmail_sign_in_url(url) || is_gmail_account_switch_url(url)
+}
+
+/// The account menu opens another signed-in account's mailbox (mail.google.com/mail/u/1/)
+/// in a new tab. Compose, print and message pop-outs carry a `view` parameter and keep
+/// their own window.
+fn is_gmail_account_switch_url(url: &tauri::Url) -> bool {
+    if url.scheme() != "https" || url.host_str() != Some("mail.google.com") {
+        return false;
+    }
+    let mailbox_path = match url.path().strip_prefix("/mail") {
+        Some("" | "/") => true,
+        Some(rest) => rest
+            .strip_prefix("/u/")
+            .map(|account| account.strip_suffix('/').unwrap_or(account))
+            .is_some_and(|account| {
+                !account.is_empty() && account.bytes().all(|b| b.is_ascii_digit())
+            }),
+        None => false,
+    };
+    mailbox_path && !url.query_pairs().any(|(key, _)| key == "view")
 }
 
 /// Sign-in pop-ups that are explicitly returning to Gmail belong in the main window.
@@ -211,7 +237,7 @@ fn open_blank_popup(app: &AppHandle, features: NewWindowFeatures) -> tauri::Resu
         .on_navigation(move |url| {
             let is_first_non_about = url.scheme() == "about"
                 || first_non_about_navigation.swap(false, Ordering::Relaxed);
-            if is_first_non_about && is_gmail_sign_in_url(url) {
+            if is_first_non_about && belongs_in_main_window(url) {
                 navigate_main_window(&navigation_app, url.clone());
                 close_if_blank(&navigation_app, &navigation_label);
                 return false;
@@ -404,7 +430,9 @@ fn open_externally(url: &tauri::Url) {
 mod tests {
     use tauri::Url;
 
-    use super::{allow_in_app, allow_in_app_popup, is_gmail_sign_in_url};
+    use super::{
+        allow_in_app, allow_in_app_popup, is_gmail_account_switch_url, is_gmail_sign_in_url,
+    };
 
     fn url(raw: &str) -> Url {
         Url::parse(raw).expect("valid URL")
@@ -577,6 +605,35 @@ mod tests {
             "https://accounts.google.com/Logout",
             "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmail.google.com.evil.com",
         ] { assert!(!is_gmail_sign_in_url(&url(raw)), "{raw}"); }
+    }
+
+    #[test]
+    fn account_switch_popups_are_routed_but_gmail_pop_outs_are_not() {
+        for raw in [
+            "https://mail.google.com/mail/u/1/",
+            "https://mail.google.com/mail/u/1",
+            "https://mail.google.com/mail/u/12/#inbox",
+            "https://mail.google.com/mail/u/0/?authuser=0",
+            "https://mail.google.com/mail/?authuser=2",
+            "https://mail.google.com/mail",
+        ] {
+            assert!(is_gmail_account_switch_url(&url(raw)), "{raw}");
+        }
+        for raw in [
+            "https://mail.google.com/mail/u/0/?view=cm&fs=1&to=a%40example.com",
+            "https://mail.google.com/mail/u/0/?ik=abc&view=pt&search=all",
+            "https://mail.google.com/mail/u/0/?ui=2&view=btop",
+            "https://mail.google.com/chat/u/0/",
+            "https://mail.google.com/mail/u/x/",
+            "https://mail.google.com/mail/u/",
+            "https://mail.google.com/mailbox/u/1/",
+            "https://mail.google.com/mail/u/1/attachment",
+            "http://mail.google.com/mail/u/1/",
+            "https://mail.google.com.evil.com/mail/u/1/",
+            "https://accounts.google.com/mail/u/1/",
+        ] {
+            assert!(!is_gmail_account_switch_url(&url(raw)), "{raw}");
+        }
     }
 
     #[test]
