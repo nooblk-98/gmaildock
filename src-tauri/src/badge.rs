@@ -63,6 +63,19 @@ fn unix_seconds() -> i64 {
         .unwrap_or_default()
 }
 
+/// New mail is announced when the unread count goes up after the first report, the window is
+/// not in front, notifications are on and the last one was at least a cooldown ago.
+fn should_notify(
+    previous: i64,
+    count: u32,
+    seconds_since_last: i64,
+    focused: bool,
+    enabled: bool,
+) -> bool {
+    let new_mail = previous >= 0 && i64::from(count) > previous;
+    new_mail && seconds_since_last >= NOTIFICATION_COOLDOWN_SECS && !focused && enabled
+}
+
 #[tauri::command]
 pub fn set_unread_count(
     window: WebviewWindow,
@@ -84,14 +97,13 @@ pub fn set_unread_count(
         log::debug!("could not update the unread badge: {error}");
     }
 
-    let new_mail = previous >= 0 && i64::from(count) > previous;
-    let cooling_down = unix_seconds() - state.last_notification.load(Ordering::Relaxed)
-        < NOTIFICATION_COOLDOWN_SECS;
-    if new_mail
-        && !cooling_down
-        && !window.is_focused().unwrap_or(false)
-        && store.snapshot().notifications
-    {
+    if should_notify(
+        previous,
+        count,
+        unix_seconds() - state.last_notification.load(Ordering::Relaxed),
+        window.is_focused().unwrap_or(false),
+        store.snapshot().notifications,
+    ) {
         state
             .last_notification
             .store(unix_seconds(), Ordering::Relaxed);
@@ -290,7 +302,30 @@ mod badge_image_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{notification_body, tray_tooltip, window_title};
+    use super::{
+        notification_body, should_notify, tray_tooltip, window_title, NOTIFICATION_COOLDOWN_SECS,
+    };
+
+    #[test]
+    fn new_mail_in_the_background_is_announced() {
+        let idle = NOTIFICATION_COOLDOWN_SECS;
+        assert!(should_notify(3, 4, idle, false, true));
+        assert!(should_notify(0, 1, idle, false, true));
+        assert!(should_notify(3, 10, 1_000_000, false, true));
+    }
+
+    #[test]
+    fn notifications_stay_quiet_when_they_should() {
+        let idle = NOTIFICATION_COOLDOWN_SECS;
+        // First report after start-up, reading mail, no change.
+        assert!(!should_notify(-1, 5, idle, false, true));
+        assert!(!should_notify(5, 4, idle, false, true));
+        assert!(!should_notify(5, 5, idle, false, true));
+        // Window in front, notifications off, within the cooldown.
+        assert!(!should_notify(3, 4, idle, true, true));
+        assert!(!should_notify(3, 4, idle, false, false));
+        assert!(!should_notify(3, 4, idle - 1, false, true));
+    }
 
     #[test]
     fn window_title_uses_the_unread_count() {
