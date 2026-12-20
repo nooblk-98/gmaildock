@@ -18,6 +18,7 @@ pub const DEFAULT_SHORTCUT: &str = "CommandOrControl+Shift+G";
 pub struct AppSettings {
     pub auto_check_updates: bool,
     pub close_to_tray: bool,
+    pub monochrome_tray_icon: bool,
     pub notifications: bool,
     pub open_external_in_browser: bool,
     pub shortcut: Option<String>,
@@ -32,6 +33,7 @@ impl Default for AppSettings {
         Self {
             auto_check_updates: true,
             close_to_tray: true,
+            monochrome_tray_icon: false,
             notifications: true,
             open_external_in_browser: true,
             shortcut: Some(DEFAULT_SHORTCUT.to_owned()),
@@ -313,6 +315,7 @@ mod tests {
         assert!(settings.open_external_in_browser);
         assert!(settings.start_at_login);
         assert!(settings.notifications);
+        assert!(!settings.monochrome_tray_icon);
         assert_eq!(settings.shortcut.as_deref(), Some(DEFAULT_SHORTCUT));
         assert_eq!(settings.skipped_version, None);
         assert_eq!(settings.zoom, 1.0);

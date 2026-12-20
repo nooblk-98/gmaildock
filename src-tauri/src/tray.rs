@@ -6,6 +6,7 @@
 use std::fs;
 
 use tauri::{
+    image::Image,
     menu::{CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, Wry,
@@ -25,7 +26,7 @@ const ZOOM_PREFIX: &str = "zoom:";
 const SHORTCUT_PREFIX: &str = "shortcut:";
 
 /// On/off settings shown as checkboxes under Preferences, in menu order.
-const PREFERENCES: [Preference; 6] = [
+const PREFERENCES: [Preference; 7] = [
     Preference {
         key: "startAtLogin",
         label: "Start at login",
@@ -55,6 +56,11 @@ const PREFERENCES: [Preference; 6] = [
         key: "autoCheckUpdates",
         label: "Check for updates automatically",
         field: |s| &mut s.auto_check_updates,
+    },
+    Preference {
+        key: "monochromeTrayIcon",
+        label: "Monochrome tray icon",
+        field: |s| &mut s.monochrome_tray_icon,
     },
 ];
 
@@ -95,14 +101,109 @@ fn shortcut_label(accelerator: &str) -> String {
         .join("+")
 }
 
-pub fn build(app: &AppHandle) -> tauri::Result<()> {
+/// The tray icon for the current setting: the app icon, or a one-colour "M" that follows the
+/// taskbar theme (white on a dark taskbar, black on a light one; a template image on macOS).
+fn tray_icon(app: &AppHandle, monochrome: bool) -> tauri::Result<Image<'static>> {
     let icon = app
         .default_window_icon()
         .cloned()
-        .ok_or_else(|| std::io::Error::other("GmailDock icon is missing"))?;
+        .ok_or_else(|| std::io::Error::other("GmailDock icon is missing"))?
+        .to_owned();
+    if !monochrome {
+        return Ok(icon);
+    }
+    let light = !cfg!(target_os = "macos") && !taskbar_is_light(app);
+    let (pixels, size) = monochrome_pixels(icon.rgba(), icon.width(), icon.height(), light);
+    Ok(Image::new_owned(pixels, size, size))
+}
 
-    TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon)
+#[cfg(windows)]
+fn taskbar_is_light(_app: &AppHandle) -> bool {
+    // The taskbar has its own light/dark setting, separate from apps. Windows 10 and 11
+    // default to a dark taskbar, so a missing value means dark.
+    windows_registry::CURRENT_USER
+        .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        .and_then(|key| key.get_u32("SystemUsesLightTheme"))
+        .is_ok_and(|value| value != 0)
+}
+
+#[cfg(not(windows))]
+fn taskbar_is_light(app: &AppHandle) -> bool {
+    app.get_webview_window(window::LABEL)
+        .and_then(|window| window.theme().ok())
+        .is_some_and(|theme| theme == tauri::Theme::Light)
+}
+
+/// Keeps only the coloured "M" of the app icon (and the bar under it), drops the white tile and
+/// its grey outline, paints what is left white or black, and crops it to a square so it fills
+/// the tray slot like other tray icons. Returns RGBA pixels and the side length.
+fn monochrome_pixels(rgba: &[u8], width: u32, height: u32, light: bool) -> (Vec<u8>, u32) {
+    let (width, height) = (width as usize, height as usize);
+    let value = if light { 255 } else { 0 };
+    // Saturation tells the coloured glyph from the white/grey tile; anti-aliased edges, which
+    // blend into white, fade out between the two thresholds instead of stepping.
+    let pixels = rgba.as_chunks::<4>().0;
+    let mut alpha: Vec<u8> = pixels
+        .iter()
+        .map(|pixel| {
+            let max = u32::from(pixel[0].max(pixel[1]).max(pixel[2]));
+            let min = u32::from(pixel[0].min(pixel[1]).min(pixel[2]));
+            let saturation = ((max - min) * 255).checked_div(max).unwrap_or(0);
+            let coverage = (saturation.saturating_sub(64) * 255 / 64).min(255);
+            (u32::from(pixel[3]) * coverage / 255) as u8
+        })
+        .collect();
+    if alpha.iter().all(|&a| a == 0) {
+        // Nothing coloured to keep: use the icon's own shape.
+        alpha = pixels.iter().map(|pixel| pixel[3]).collect();
+    }
+
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+    for y in 0..height {
+        for x in 0..width {
+            if alpha[y * width + x] > 0 {
+                (left, top) = (left.min(x), top.min(y));
+                (right, bottom) = (right.max(x), bottom.max(y));
+            }
+        }
+    }
+    if left > right {
+        // A fully transparent icon: nothing to draw.
+        (left, top, right, bottom) = (0, 0, width.max(1) - 1, height.max(1) - 1);
+    }
+
+    let (glyph_width, glyph_height) = (right - left + 1, bottom - top + 1);
+    let margin = glyph_width.max(glyph_height) / 16;
+    let size = glyph_width.max(glyph_height) + 2 * margin;
+    let (offset_x, offset_y) = ((size - glyph_width) / 2, (size - glyph_height) / 2);
+    // Transparent pixels keep the glyph's colour, so scaling the icon down does not blend a
+    // dark fringe into a white glyph.
+    let mut pixels = [value, value, value, 0].repeat(size * size);
+    for y in 0..glyph_height {
+        for x in 0..glyph_width {
+            let target = ((offset_y + y) * size + offset_x + x) * 4;
+            pixels[target..target + 4].copy_from_slice(&[
+                value,
+                value,
+                value,
+                alpha[(top + y) * width + left + x],
+            ]);
+        }
+    }
+    (pixels, size as u32)
+}
+
+pub fn build(app: &AppHandle) -> tauri::Result<()> {
+    let monochrome = app.state::<SettingsStore>().snapshot().monochrome_tray_icon;
+
+    let icon = tray_icon(app, monochrome)?;
+    let builder = TrayIconBuilder::with_id(TRAY_ID);
+    let builder = if monochrome {
+        builder.icon_templated(icon)
+    } else {
+        builder.icon(icon)
+    };
+    builder
         .menu(&menu(app)?)
         .tooltip("GmailDock")
         .show_menu_on_left_click(false)
@@ -138,6 +239,21 @@ fn refresh_now(app: &AppHandle) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
+    // The icon follows the setting and, when monochrome, the taskbar theme.
+    let monochrome = app.state::<SettingsStore>().snapshot().monochrome_tray_icon;
+    match tray_icon(app, monochrome) {
+        Ok(icon) => {
+            let result = if monochrome {
+                tray.set_icon_templated(Some(icon))
+            } else {
+                tray.set_icon(Some(icon))
+            };
+            if let Err(error) = result {
+                log::warn!("could not update the tray icon: {error}");
+            }
+        }
+        Err(error) => log::warn!("could not build the tray icon: {error}"),
+    }
     match menu(app) {
         Ok(menu) => {
             if let Err(error) = tray.set_menu(Some(menu)) {
@@ -385,8 +501,113 @@ fn open_logs(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{shortcut_label, PREFERENCES, SHORTCUTS, ZOOM_LEVELS};
+    use super::{monochrome_pixels, shortcut_label, PREFERENCES, SHORTCUTS, ZOOM_LEVELS};
     use crate::settings::{clamp_zoom, AppSettings, DEFAULT_SHORTCUT};
+
+    /// The 128 px app icon as RGBA.
+    fn app_icon() -> (Vec<u8>, u32, u32) {
+        let decoder = png::Decoder::new(std::io::Cursor::new(
+            &include_bytes!("../icons/128x128.png")[..],
+        ));
+        let mut reader = decoder.read_info().expect("icon header");
+        let mut pixels = vec![0; reader.output_buffer_size().expect("icon size")];
+        let info = reader.next_frame(&mut pixels).expect("icon pixels");
+        assert_eq!(
+            info.color_type,
+            png::ColorType::Rgba,
+            "test expects an RGBA icon"
+        );
+        pixels.truncate(info.buffer_size());
+        (pixels, info.width, info.height)
+    }
+
+    #[test]
+    fn monochrome_keeps_only_the_coloured_glyph() {
+        // A 20x20 white tile with a grey outline and a red 8x6 block at (6, 7).
+        let size = 20;
+        let mut tile = Vec::new();
+        for y in 0..size {
+            for x in 0..size {
+                let edge = x == 0 || y == 0 || x == size - 1 || y == size - 1;
+                let glyph = (6..14).contains(&x) && (7..13).contains(&y);
+                tile.extend_from_slice(match (glyph, edge) {
+                    (true, _) => &[252, 65, 61, 255],
+                    (false, true) => &[220, 229, 232, 255],
+                    (false, false) => &[255, 255, 255, 255],
+                });
+            }
+        }
+
+        let (pixels, side) = monochrome_pixels(&tile, size, size, true);
+        // Cropped to the 8 px wide glyph, square, without a margin at this size.
+        assert_eq!(side, 8);
+        let opaque = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] == 255)
+            .count();
+        assert_eq!(opaque, 8 * 6, "only the red block is kept");
+        assert!(pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[3] == 0 || p[3] == 255));
+        assert!(pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[..3] == [255, 255, 255]));
+
+        let (dark, _) = monochrome_pixels(&tile, size, size, false);
+        assert!(dark.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
+    }
+
+    #[test]
+    fn monochrome_app_icon_is_a_clean_glyph() {
+        let (rgba, width, height) = app_icon();
+        let (pixels, side) = monochrome_pixels(&rgba, width, height, true);
+        assert_eq!(pixels.len(), (side * side * 4) as usize);
+        assert!(pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[..3] == [255, 255, 255]));
+
+        // The white tile is gone: the corners are transparent and the glyph is a minority of
+        // the pixels, yet it fills the icon edge to edge (cropped, apart from a thin margin).
+        let alpha = |x: u32, y: u32| pixels[((y * side + x) * 4 + 3) as usize];
+        assert_eq!(alpha(0, 0), 0);
+        assert_eq!(alpha(side - 1, side - 1), 0);
+        let opaque = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] > 200)
+            .count();
+        let area = (side * side) as usize;
+        assert!(
+            opaque * 100 > area * 20 && opaque * 100 < area * 75,
+            "{opaque} of {area}"
+        );
+        let (mut min_x, mut max_x) = (side, 0);
+        for y in 0..side {
+            for x in 0..side {
+                if alpha(x, y) > 0 {
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                }
+            }
+        }
+        assert!(
+            (max_x - min_x + 1) * 100 >= side * 85,
+            "glyph is not cropped"
+        );
+        assert!(
+            side < width,
+            "the tile around the glyph was not cropped away"
+        );
+    }
 
     #[test]
     fn each_preference_toggles_its_own_field() {

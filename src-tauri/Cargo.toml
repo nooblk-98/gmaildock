@@ -9,6 +9,8 @@ rust-version = "1.90"
 
 [dev-dependencies]
 tempfile = "3"
+# Decodes the app icon in the monochrome tray icon test; already used by tauri-codegen.
+png = "0.18"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -26,3 +28,8 @@ tauri-plugin-window-state = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+# Reads whether the taskbar is light or dark, for the monochrome tray icon. Already a Tauri
+# dependency.
+windows-registry = "0.6"

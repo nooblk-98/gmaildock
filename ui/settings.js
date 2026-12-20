@@ -3,6 +3,7 @@ const fields = {
   startAtLogin: 'Start at login', startMinimized: 'Start minimized',
   closeToTray: 'Keep running in the tray when closed', notifications: 'New mail notifications',
   openExternalInBrowser: 'Open links outside Gmail in my browser', autoCheckUpdates: 'Check for updates automatically',
+  monochromeTrayIcon: 'Monochrome tray icon',
 };
 let current;
 for (const [key, name] of Object.entries(fields)) {

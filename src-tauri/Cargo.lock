@@ -1433,6 +1433,7 @@ name = "gmaildock"
 version = "0.3.9"
 dependencies = [
  "log",
+ "png",
  "serde",
  "serde_json",
  "tauri",
@@ -1446,6 +1447,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
  "tempfile",
+ "windows-registry",
 ]
 
 [[package]]
