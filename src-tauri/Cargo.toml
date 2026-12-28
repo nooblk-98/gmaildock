@@ -9,6 +9,8 @@ rust-version = "1.90"
 
 [dev-dependencies]
 tempfile = "3"
+# Decodes the app icon in the monochrome tray icon test; already used by tauri-codegen.
+png = "0.18"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -31,3 +33,6 @@ log = "0.4"
 # Same versions Tauri's WebView2 backend uses, for the memory target API.
 webview2-com = "0.39"
 windows-core = "0.62"
+# Reads whether the taskbar is light or dark, for the monochrome tray icon. Already a Tauri
+# dependency.
+windows-registry = "0.6"

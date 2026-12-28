@@ -125,6 +125,7 @@ pub struct PreferencesChanges {
     notifications: Option<bool>,
     open_external_in_browser: Option<bool>,
     auto_check_updates: Option<bool>,
+    monochrome_tray_icon: Option<bool>,
     shortcut: Option<String>,
     zoom: Option<f64>,
 }
@@ -141,6 +142,9 @@ impl PreferencesChanges {
         current.auto_check_updates = self
             .auto_check_updates
             .unwrap_or(current.auto_check_updates);
+        current.monochrome_tray_icon = self
+            .monochrome_tray_icon
+            .unwrap_or(current.monochrome_tray_icon);
         current.zoom = self.zoom.unwrap_or(current.zoom);
         if let Some(shortcut) = self.shortcut {
             current.shortcut = (!shortcut.is_empty()).then_some(shortcut);

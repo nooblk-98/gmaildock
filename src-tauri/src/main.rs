@@ -56,6 +56,10 @@ fn main() -> tauri::Result<()> {
         .manage(downloads::DownloadState::default())
         .manage(UpdateState::default())
         .on_window_event(|window, event| {
+            if let WindowEvent::ThemeChanged(_) = event {
+                // A monochrome tray icon follows the taskbar theme.
+                tray::refresh(window.app_handle());
+            }
             if window.label() != window::LABEL {
                 return;
             }
