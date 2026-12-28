@@ -12,4 +12,4 @@ The following items from the audit remain open; this PR does not implement them:
 - Uninstall cleanup for MSI and Linux packages. NSIS cleanup is implemented. Removing a macOS app to Trash cannot invoke cleanup; disable autostart before removal.
 - OS notification denial detection: the current desktop notification plugin always reports Granted, so the UI explains how to check the OS settings.
 
-Before merging, exercise Windows NSIS uninstall, Gmail sign-in (including country-domain redirects), downloads, shortcuts and tray menu keyboard access on Windows/macOS/Linux. Automated CI builds all six targets and executes native tests on Linux, Windows x64 and macOS ARM64; it does not replace an interactive sign-in check.
+Before merging, exercise Windows NSIS uninstall, Gmail sign-in (including country-domain redirects), downloads, shortcuts and tray menu keyboard access on Windows/macOS/Linux. Automated CI builds all six targets and executes native tests on Linux, Windows x64 and macOS x64; it does not replace an interactive sign-in check.

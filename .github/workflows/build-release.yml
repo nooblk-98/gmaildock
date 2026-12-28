@@ -145,7 +145,7 @@ jobs:
           key: ${{ matrix.target }}
       - run: npm ci
       - name: Native platform tests
-        if: matrix.target == 'x86_64-pc-windows-msvc' || matrix.target == 'aarch64-apple-darwin'
+        if: matrix.target == 'x86_64-pc-windows-msvc' || matrix.target == 'x86_64-apple-darwin'
         run: cargo test --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
       - name: Load release notes
         if: startsWith(github.ref, 'refs/tags/v')
