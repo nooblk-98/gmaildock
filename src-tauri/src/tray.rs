@@ -294,7 +294,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         );
     }
 
-    let shortcut_error = crate::preferences::shortcut_error();
+    let shortcut_error = crate::shortcut::shortcut_error();
     let active_shortcut = current
         .shortcut
         .as_deref()
@@ -329,7 +329,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         shortcut = shortcut.item(
             &MenuItemBuilder::with_id(
                 "shortcut_unavailable",
-                "Shortcut unavailable — open Preferences",
+                "Shortcut unavailable — pick another",
             )
             .enabled(false)
             .build(app)?,
@@ -337,7 +337,6 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     }
     let troubleshooting = SubmenuBuilder::new(app, "Troubleshooting")
         .text("open_logs", "Open logs folder")
-        .text("diagnostics", "Diagnostics and reset preferences…")
         .text("downloads", "Open Downloads folder")
         .build()?;
 
@@ -355,7 +354,6 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .text("browser", "Open in browser")
         .text("reload", "Reload")
         .separator()
-        .text("preferences", "Preferences…")
         .item(&preferences.build()?)
         .item(&zoom.build()?)
         .item(&shortcut.build()?)
@@ -440,7 +438,6 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
     }
 
     match id {
-        "preferences" | "diagnostics" => crate::preferences::open(app),
         "downloads" => crate::downloads::open_folder(app),
         "accounts" => {
             if let Some(window) = window::show_main_window(app) {

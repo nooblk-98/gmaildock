@@ -42,9 +42,8 @@ GmailDock opens [mail.google.com](https://mail.google.com/) in your operating sy
 - Opens Docs, Drive, Calendar, and other links from Gmail in your default browser; Gmail, sign-in, and attachments stay in the app.
 
 **Settings and updates in the tray menu**
-- **Preferences**: start at login, start minimized, keep running when closed, new mail notifications, link handling, and automatic update checks.
+- **Preferences**: start at login, start minimized, keep running when closed, new mail notifications, link handling, automatic update checks, and a monochrome tray icon.
 - **Zoom** from 50% to 200%, and a choice of **show or hide shortcut** (or off).
-- A small **Preferences…** window (tray, or Cmd+, on macOS) for a custom shortcut, diagnostics you can copy, and resetting preferences.
 - Checks for updates in the background and notifies you. **Install update** downloads it with progress in the tray tooltip, **What's new** opens the release notes, or **Skip** that version.
 - **About** opens this page, and the menu shows the installed version.
 - A log file and your Downloads folder, opened from **Troubleshooting**.
@@ -54,7 +53,7 @@ GmailDock opens [mail.google.com](https://mail.google.com/) in your operating sy
 
 ## Customization
 
-Open the tray icon's right-click menu for everyday options, or **Preferences…** (tray, or Cmd+, on macOS) for the custom shortcut, diagnostics, and reset.
+Every option is in the tray icon's right-click menu.
 
 | Option | Default | What it does |
 | --- | --- | --- |
@@ -64,8 +63,9 @@ Open the tray icon's right-click menu for everyday options, or **Preferences…*
 | New mail notifications | On | Shows a desktop notification when your Inbox unread count increases. |
 | Open links outside Gmail in browser | On | Docs, Drive, Calendar, and other links open in your browser; Gmail, sign-in, and attachments stay in GmailDock. |
 | Check for updates | On | Checks in the background and notifies you; you can install or skip a version. |
+| Monochrome tray icon | Off | Shows a one-colour "M" that follows the taskbar's light or dark theme. |
 | Zoom | 100% | 50% to 200%; remembered between launches. |
-| Show/hide shortcut | Ctrl+Shift+G (Cmd+Shift+G on macOS) | Global shortcut to show or hide the window. Change or turn it off in Preferences…. |
+| Show/hide shortcut | Ctrl+Shift+G (Cmd+Shift+G on macOS) | Global shortcut to show or hide the window. Pick another one or turn it off in the tray menu. |
 
 GmailDock also remembers window size and position. Gmail's own settings control themes, signatures, and mail behavior.
 

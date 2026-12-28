@@ -2,7 +2,6 @@
 
 mod badge;
 mod downloads;
-mod preferences;
 mod settings;
 mod shortcut;
 mod tray;
@@ -90,11 +89,7 @@ fn main() -> tauri::Result<()> {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![
-            badge::set_unread_count,
-            preferences::get_preferences,
-            preferences::save_preferences
-        ])
+        .invoke_handler(tauri::generate_handler![badge::set_unread_count])
         .setup(|app| {
             log::info!("GmailDock {} starting", env!("CARGO_PKG_VERSION"));
 
@@ -113,11 +108,10 @@ fn main() -> tauri::Result<()> {
 
             if let Err(error) = shortcut::register(app.handle(), settings.shortcut.as_deref()) {
                 log::warn!("global shortcut is unavailable: {error}");
-                preferences::set_shortcut_error(app.handle(), Some(error));
+                shortcut::set_shortcut_error(app.handle(), Some(error));
             }
 
             tray::build(app.handle())?;
-            preferences::install_menu(app.handle())?;
             window::create(app.handle(), settings)?;
             updater::spawn_background_checks(app.handle().clone());
             Ok(())

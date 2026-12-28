@@ -17,7 +17,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: GmailDock version (Settings, About)
+      label: GmailDock version (top line of the tray menu)
     validations:
       required: true
   - type: input

@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Common problems and fixes for GmailDock. If yours is not listed, [open an issue](https://github.com/nooblk-98/gmaildock/issues) with your OS version, package type, and the diagnostics from **Preferences…**.
+Common problems and fixes for GmailDock. If yours is not listed, [open an issue](https://github.com/nooblk-98/gmaildock/issues) with your OS version, package type, the GmailDock version (the top line of the tray menu), and the log file from tray → **Troubleshooting** → **Open logs folder**.
 
 ## Installing: security warnings
 
@@ -13,11 +13,15 @@ Builds currently have no paid OS code signing or Apple notarization. Download on
 
 - **No tray icon:** GNOME may need an AppIndicator extension to display the tray.
 - **Unread badge:** dock badges require a desktop that supports the Unity launcher API. The window title and tray tooltip also show unread counts.
-- **Global shortcut:** shortcuts can fail on Wayland or when another application reserves the keys. The tray then shows **Shortcut unavailable**; pick another shortcut there or enter a custom one in **Preferences…**.
+- **Global shortcut:** shortcuts can fail on Wayland or when another application reserves the keys. The tray then shows **Shortcut unavailable**; pick another shortcut there.
 
-## Preferences and diagnostics
+## Resetting preferences
 
-Open **Preferences…** from the tray (or with `Cmd+,` on macOS). Diagnostics can be selected and copied there. Resetting preferences keeps your Google session.
+Quit GmailDock and delete `settings.json` from its settings folder. The next start uses the defaults and keeps your Google session.
+
+- **Windows:** `%APPDATA%\app.rustgmail.desktop`
+- **macOS:** `~/Library/Application Support/app.rustgmail.desktop`
+- **Linux:** `~/.config/app.rustgmail.desktop`
 
 ## Notifications
 
