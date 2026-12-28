@@ -108,10 +108,12 @@ jobs:
           - platform: windows-latest
             target: aarch64-pc-windows-msvc
             args: --target aarch64-pc-windows-msvc --bundles nsis
-          - platform: macos-latest
+          # Both Mac builds use Intel runners: GitHub is short of Apple silicon ones, and jobs
+          # that get no runner within 15 minutes are cancelled. Xcode builds either target on them.
+          - platform: macos-26-intel
             target: aarch64-apple-darwin
             args: --target aarch64-apple-darwin
-          - platform: macos-latest
+          - platform: macos-26-intel
             target: x86_64-apple-darwin
             args: --target x86_64-apple-darwin
     runs-on: ${{ matrix.platform }}
@@ -143,7 +145,7 @@ jobs:
           key: ${{ matrix.target }}
       - run: npm ci
       - name: Native platform tests
-        if: matrix.target == 'x86_64-pc-windows-msvc' || matrix.target == 'aarch64-apple-darwin'
+        if: matrix.target == 'x86_64-pc-windows-msvc' || matrix.target == 'x86_64-apple-darwin'
         run: cargo test --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
       - name: Load release notes
         if: startsWith(github.ref, 'refs/tags/v')
