@@ -234,3 +234,7 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           working-directory: src-tauri
+          # RUSTSEC-2026-0724 (zbus): fixed in zbus 5.19.1, which the Tauri plugins use, and in
+          # 6.9.0. The advisory only lists >= 6.9.0 as patched until
+          # https://github.com/rustsec/advisory-db/pull/3841 is merged; remove this then.
+          ignore: RUSTSEC-2026-0724
