@@ -60,7 +60,7 @@ Every option is in the tray icon's right-click menu.
 | Start at login | On | Launches GmailDock when you sign in to your computer. |
 | Start minimized | Off | Starts in the tray instead of showing the window at login. |
 | Keep running when closed | On | Closing the window hides it to the tray; turn off to quit on close. |
-| New mail notifications | On | Shows a desktop notification when your Inbox unread count increases. |
+| New mail notifications | On | Shows a desktop notification with the sender and subject when your Inbox unread count increases, or just the count when the Inbox list is not open. |
 | Open links outside Gmail in browser | On | Docs, Drive, Calendar, and other links open in your browser; Gmail, sign-in, and attachments stay in GmailDock. |
 | Check for updates | On | Checks in the background and notifies you; you can install or skip a version. |
 | Monochrome tray icon | Off | Shows a one-colour "M" that follows the taskbar's light or dark theme. |
@@ -119,7 +119,7 @@ Maintainers: run `npm run release -- X.Y.Z` to bump every version file and draft
 
 ## Privacy
 
-GmailDock only wraps the Gmail website. It does not read, upload, or store your mail, and it has no servers of its own. The only data it saves locally is a small settings file (update, tray, notification, link, zoom, and startup preferences) and a log file used for troubleshooting. Your Google session lives in the system webview, as in a browser. The updater contacts GitHub to look for new releases.
+GmailDock only wraps the Gmail website. It does not upload or store your mail, and it has no servers of its own. To show new mail notifications, it reads the unread count and the sender and subject of new messages from the Inbox page; these stay on your computer and are not saved by GmailDock. The only data it saves locally is a small settings file (update, tray, notification, link, zoom, and startup preferences) and a log file used for troubleshooting. Your Google session lives in the system webview, as in a browser. The updater contacts GitHub to look for new releases.
 
 ## Security
 

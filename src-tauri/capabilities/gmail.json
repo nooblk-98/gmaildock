@@ -1,6 +1,6 @@
 {
   "identifier": "gmail",
-  "description": "Gmail may only report its unread count",
+  "description": "Gmail may only report its unread count and the newest unread message",
   "windows": ["main"],
   "remote": { "urls": ["https://mail.google.com/*"] },
   "permissions": ["allow-set-unread-count"]

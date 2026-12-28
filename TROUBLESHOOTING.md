@@ -27,6 +27,8 @@ Quit GmailDock and delete `settings.json` from its settings folder. The next sta
 
 After denying notifications, enable GmailDock in your OS notification settings. The desktop notification plugin cannot reliably report OS denial.
 
+New mail notifications show the sender and subject while Gmail's Inbox list is open, including when GmailDock is hidden or minimized. If another view or a message is open, they show only the unread count.
+
 ## Downloads
 
 Downloads finish with a notification even when WebKit omits the destination. **Troubleshooting → Open Downloads folder** reveals the latest downloaded file when available.

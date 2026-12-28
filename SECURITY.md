@@ -13,10 +13,12 @@ needed to reproduce the issue.
 ## What GmailDock does with your data
 
 GmailDock renders `mail.google.com` in your operating system's webview. It has
-no servers, does not read or upload your mail, and does not store credentials.
-The injected script reads only the Inbox unread count from the sidebar and
-hides the Google Account and Google apps entries. Settings and logs stay on
-your machine.
+no servers, does not upload or store your mail, and does not store credentials.
+The injected script reads the Inbox unread count from the sidebar and the sender
+and subject of unread messages in the open Inbox list, and hides the Google
+Account and Google apps entries. The sender and subject are only used for the
+new mail notification and are never logged. Settings and logs stay on your
+machine.
 
 The updater contacts GitHub to check for new releases.
 

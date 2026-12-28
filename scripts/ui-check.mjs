@@ -105,5 +105,95 @@ setUnread(40);
 await sleep(700);
 assert.equal(counts().at(-1), 40, 'a lower unread count was not reported');
 
+// New mail is reported with the sender and subject from the Inbox list. jsdom has no layout, so
+// rows count as visible unless a parent is hidden.
+window.Element.prototype.getClientRects = function () {
+  return this.closest('[hidden]') ? [] : [{}];
+};
+const { document } = window;
+const main = document.createElement('div');
+main.setAttribute('role', 'main');
+main.innerHTML = '<table><tbody id="tab"></tbody></table><table hidden><tbody id="other-tab"></tbody></table>';
+document.body.append(main);
+function addRow(id, sender, subject, { tab = 'tab', unread = true } = {}) {
+  const row = document.createElement('tr');
+  row.className = unread ? 'zA zE' : 'zA yO';
+  row.innerHTML = '<td><div class="yW"><span class="yP" email="me@example.com" name="me">me</span>'
+    + '<span class="zF" email="a@example.com"></span></div></td>'
+    + '<td><span class="bog"><span></span></span></td>';
+  row.querySelector('.zF').setAttribute('name', sender);
+  const title = row.querySelector('.bog span');
+  title.setAttribute('data-legacy-last-message-id', id);
+  title.textContent = subject;
+  document.getElementById(tab).prepend(row);
+}
+async function reportFor(count) {
+  const from = Date.now();
+  while (counts().at(-1) !== count && Date.now() - from < 4000) await sleep(20);
+  assert.equal(counts().at(-1), count, `unread count ${count} was not reported`);
+  // Objects made inside jsdom have another prototype, so compare plain copies.
+  const { mail } = invokes.at(-1).args;
+  return { mail: mail && { ...mail }, ms: Date.now() - from };
+}
+
+// Mail that was already in the list when it appeared is not new.
+addRow('m1', 'Old Sender', 'Old subject');
+await sleep(700);
+
+addRow('m2', 'Ada', 'Lunch?');
+addRow('p1', 'Shop', 'Sale', { tab: 'other-tab' });
+addRow('r1', 'Reader', 'Already read', { unread: false });
+setUnread(41);
+assert.deepEqual((await reportFor(41)).mail, { sender: 'Ada', subject: 'Lunch?' });
+
+// The row can come before the count, or after it.
+addRow('m3', 'Grace', 'Row first');
+await sleep(1200);
+setUnread(42);
+assert.deepEqual((await reportFor(42)).mail, { sender: 'Grace', subject: 'Row first' });
+setUnread(43);
+await sleep(900);
+assert.equal(counts().at(-1), 42, 'the count did not wait for the new row');
+addRow('m4', 'Linus', 'Row last');
+assert.deepEqual((await reportFor(43)).mail, { sender: 'Linus', subject: 'Row last' });
+
+// Reading mail names nobody.
+setUnread(42);
+assert.equal((await reportFor(42)).mail, null, 'reading mail must not name a message');
+
+// Outside the Inbox list the count is still reported at once, without a message.
+window.location.hash = '#sent';
+addRow('s1', 'Someone', 'Not in the Inbox');
+setUnread(43);
+const elsewhere = await reportFor(43);
+assert.equal(elsewhere.mail, null, 'a message was named from another view');
+assert(elsewhere.ms < 900, `count outside the Inbox took ${elsewhere.ms} ms`);
+
+// Without a recognizable new row, the count still arrives after the wait.
+window.location.hash = '#inbox';
+document.getElementById('tab').replaceChildren();
+addRow('m1', 'Old Sender', 'Old subject');
+setUnread(44);
+assert.equal((await reportFor(44)).mail, null, 'an old message was reported as new');
+
 window.close();
+
+// The first message in an empty Inbox is new, even though no list was shown before it.
+const empty = new JSDOM(
+  '<div role="navigation"><a href="#inbox" aria-label="Inbox">Inbox</a></div><div role="main"></div>',
+  { url: 'https://mail.google.com/mail/u/0/#inbox', runScripts: 'outside-only' },
+).window;
+const reports = [];
+empty.__TAURI__ = { core: { invoke: async (command, args) => { reports.push(args); } } };
+empty.Element.prototype.getClientRects = () => [{}];
+empty.eval(source);
+await sleep(100);
+assert.equal(reports.at(-1)?.count, 0, 'an empty Inbox was not reported');
+empty.document.querySelector('a').setAttribute('aria-label', 'Inbox 1 unread');
+empty.document.querySelector('[role="main"]').innerHTML = '<table><tr class="zA zE"><td class="yW">'
+  + '<span class="zF" email="a@example.com" name="First">First</span></td><td class="bog">Hello</td></tr></table>';
+await sleep(800);
+assert.equal(reports.at(-1).count, 1);
+assert.deepEqual({ ...reports.at(-1).mail }, { sender: 'First', subject: 'Hello' });
+empty.close();
 console.log('ui checks passed');
