@@ -5,7 +5,7 @@ OS signing and notarization are excluded by the maintainer's request. Keep the c
 The following items from the audit remain open; this PR does not implement them:
 
 - Isolated GmailDock account profiles and per-account badges. Google's existing account chooser remains available. This needs a storage migration and authentication tests on every OS.
-- Sender/subject notifications and click-to-message. This requires additional access to Gmail content and a privacy documentation update.
+- Click-to-message for new mail notifications, and sender/subject when the Inbox list is not open.
 - Save As dialogs. Download notifications and revealing the downloaded file are implemented; native destination selection needs platform tests before replacing the webview's default download flow.
 - Full app translations and locale-independent Gmail account/apps selectors.
 - Release notes inside the app. The tray continues to open the GitHub release notes.

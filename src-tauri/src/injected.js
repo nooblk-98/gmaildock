@@ -57,7 +57,50 @@
       if (!link) return undefined;
       return parseInboxCount(`${link.getAttribute('aria-label') || ''} ${link.textContent || ''}`);
     }
+    // New mail is named from the Inbox list Gmail already shows; nothing is requested or stored.
+    // Rows can appear shortly before or after the sidebar count goes up, so remember when each
+    // unread row was first seen and give a late row a moment to arrive.
+    const NEW_ROW_MS = 30000;
+    const ROW_WAIT_MS = 2000;
+    const firstSeen = new Map();
+    let listSeen = false;
+    let waitingSince;
+    function inboxRows() {
+      // Other views and further Inbox pages list older mail. Gmail keeps inactive tabs hidden.
+      if (!/^(#(inbox\/?)?)?$/.test(location.hash)) return undefined;
+      if (!document.querySelector('[role="main"]')) return undefined;
+      return [...document.querySelectorAll('[role="main"] tr.zA')]
+        .filter((row) => row.getClientRects().length > 0);
+    }
+    function describeRow(row) {
+      const senders = row.querySelectorAll('.yW .zF[email]');
+      const people = senders.length ? senders : row.querySelectorAll('.yW [email]');
+      const person = people[people.length - 1];
+      const sender = (person?.getAttribute('name') || person?.textContent || '').trim();
+      const subject = (row.querySelector('.bog')?.textContent || '').trim();
+      const id = row.querySelector('[data-legacy-last-message-id]')?.getAttribute('data-legacy-last-message-id');
+      return { key: id || `${sender}\n${subject}`, sender, subject };
+    }
+    function findNewMail(rows) {
+      const now = Date.now();
+      let newest = null;
+      // Unread rows in the first list Gmail shows are old mail, unless nothing was unread.
+      if (unreadCount === 0) listSeen = true;
+      for (const row of rows) {
+        if (!row.classList.contains('zE')) continue;
+        const mail = describeRow(row);
+        if (!firstSeen.has(mail.key)) firstSeen.set(mail.key, listSeen ? now : -Infinity);
+        // The list is sorted newest first.
+        if (!newest && mail.sender && now - firstSeen.get(mail.key) < NEW_ROW_MS) {
+          newest = { sender: mail.sender, subject: mail.subject };
+        }
+      }
+      if (rows.length) listSeen = true;
+      return newest;
+    }
     function syncUnreadCount() {
+      const rows = inboxRows();
+      const mail = rows ? findNewMail(rows) : null;
       const found = inboxUnread();
       // Sidebar not rendered yet: keep the last known value instead of falling back to the tab title,
       // because the title shows the count of whichever view is open.
@@ -70,9 +113,24 @@
         return;
       }
       missingSince = undefined;
-      if (!Number.isSafeInteger(found) || found === unreadCount) return;
+      if (!Number.isSafeInteger(found) || found === unreadCount) {
+        waitingSince = undefined;
+        return;
+      }
+      const newMail = unreadCount !== undefined && found > unreadCount;
+      if (newMail && rows && !mail) {
+        if (waitingSince === undefined) {
+          waitingSince = Date.now();
+          setTimeout(syncUnreadCount, ROW_WAIT_MS + 50);
+        }
+        if (Date.now() - waitingSince < ROW_WAIT_MS) return;
+      }
+      waitingSince = undefined;
       unreadCount = found;
-      window.__TAURI__.core.invoke('set_unread_count', { count: found }).catch((error) => {
+      // A row is announced once; the next message must not reuse it.
+      if (newMail) for (const key of firstSeen.keys()) firstSeen.set(key, -Infinity);
+      const report = { count: found, mail: newMail ? mail : null };
+      window.__TAURI__.core.invoke('set_unread_count', report).catch((error) => {
         console.warn('Could not set GmailDock unread badge:', error);
       });
     }

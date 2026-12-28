@@ -3,6 +3,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use serde::Deserialize;
 use tauri::{Manager, State, WebviewWindow};
 use tauri_plugin_notification::NotificationExt;
 
@@ -12,6 +13,18 @@ pub const WINDOW_TITLE: &str = "GmailDock";
 
 /// Suppresses a burst of notifications while mail keeps arriving.
 const NOTIFICATION_COOLDOWN_SECS: i64 = 60;
+
+/// Longest sender and subject shown; the system shortens them further to fit.
+const MAX_SENDER_CHARS: usize = 80;
+const MAX_SUBJECT_CHARS: usize = 200;
+
+/// The newest unread message in the Inbox list. Only used for the notification: never stored
+/// or logged.
+#[derive(Deserialize)]
+pub struct NewMail {
+    sender: String,
+    subject: String,
+}
 
 pub struct UnreadState {
     count: AtomicI64,
@@ -56,6 +69,47 @@ fn notification_body(count: u32) -> String {
     }
 }
 
+/// Collapses line breaks and other control characters into single spaces and limits the length.
+fn single_line(text: &str, max_chars: usize) -> String {
+    let text = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if text.chars().count() <= max_chars {
+        return text;
+    }
+    let mut short: String = text.chars().take(max_chars - 1).collect();
+    short.push('…');
+    short
+}
+
+/// Title and body for new mail: who it is from and the subject, or just the unread count when
+/// Gmail is not showing the message (another view is open, or its markup changed).
+fn notification_text(count: u32, mail: Option<&NewMail>) -> (String, String) {
+    let sender = mail.map(|mail| single_line(&mail.sender, MAX_SENDER_CHARS));
+    let subject = mail.map(|mail| single_line(&mail.subject, MAX_SUBJECT_CHARS));
+    match (sender, subject) {
+        (Some(sender), Some(subject)) if !sender.is_empty() => {
+            let body = match (subject.is_empty(), count) {
+                (true, _) => notification_body(count),
+                (false, 0 | 1) => subject,
+                (false, _) => format!("{subject}\n{}", notification_body(count)),
+            };
+            (sender, body)
+        }
+        _ => (WINDOW_TITLE.to_owned(), notification_body(count)),
+    }
+}
+
+/// Linux notification servers read the body as markup, and a subject is written by a stranger.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn escape_markup(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 fn unix_seconds() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -82,6 +136,7 @@ pub fn set_unread_count(
     state: State<'_, UnreadState>,
     store: State<'_, SettingsStore>,
     count: u32,
+    mail: Option<NewMail>,
 ) -> Result<(), String> {
     let previous = state.count.swap(i64::from(count), Ordering::Relaxed);
 
@@ -107,12 +162,15 @@ pub fn set_unread_count(
         state
             .last_notification
             .store(unix_seconds(), Ordering::Relaxed);
+        let (title, body) = notification_text(count, mail.as_ref());
+        #[cfg(target_os = "linux")]
+        let body = escape_markup(&body);
         if let Err(error) = window
             .app_handle()
             .notification()
             .builder()
-            .title(WINDOW_TITLE)
-            .body(notification_body(count))
+            .title(title)
+            .body(body)
             .show()
         {
             log::warn!("could not show the new mail notification: {error}");
@@ -303,8 +361,54 @@ mod badge_image_tests {
 #[cfg(test)]
 mod tests {
     use super::{
-        notification_body, should_notify, tray_tooltip, window_title, NOTIFICATION_COOLDOWN_SECS,
+        escape_markup, notification_body, notification_text, should_notify, single_line,
+        tray_tooltip, window_title, NewMail, NOTIFICATION_COOLDOWN_SECS,
     };
+
+    fn mail(sender: &str, subject: &str) -> NewMail {
+        NewMail {
+            sender: sender.to_owned(),
+            subject: subject.to_owned(),
+        }
+    }
+
+    fn text(title: &str, body: &str) -> (String, String) {
+        (title.to_owned(), body.to_owned())
+    }
+
+    #[test]
+    fn notification_names_the_sender_and_subject() {
+        let message = mail("Ada Lovelace", "Lunch\n on  Friday?");
+        assert_eq!(
+            notification_text(1, Some(&message)),
+            text("Ada Lovelace", "Lunch on Friday?")
+        );
+        assert_eq!(
+            notification_text(3, Some(&message)),
+            text(
+                "Ada Lovelace",
+                "Lunch on Friday?\n3 unread messages in your Inbox"
+            )
+        );
+    }
+
+    #[test]
+    fn notification_falls_back_to_the_unread_count() {
+        let count_only = text("GmailDock", "2 unread messages in your Inbox");
+        assert_eq!(notification_text(2, None), count_only);
+        assert_eq!(notification_text(2, Some(&mail(" ", "Hi"))), count_only);
+        assert_eq!(
+            notification_text(1, Some(&mail("Ada", ""))),
+            text("Ada", "1 unread message in your Inbox")
+        );
+    }
+
+    #[test]
+    fn mail_text_is_shortened_and_escaped() {
+        assert_eq!(single_line("ééééé", 5), "ééééé");
+        assert_eq!(single_line("éééééé", 5), "éééé…");
+        assert_eq!(escape_markup("<b>Q&A</b>"), "&lt;b&gt;Q&amp;A&lt;/b&gt;");
+    }
 
     #[test]
     fn new_mail_in_the_background_is_announced() {
