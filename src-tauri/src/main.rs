@@ -68,12 +68,18 @@ fn main() -> tauri::Result<()> {
                 }
                 return;
             }
+            if let WindowEvent::Resized(_) = event {
+                if let Some(webview) = window.app_handle().get_webview_window(window::LABEL) {
+                    window::follow_minimized(&webview);
+                }
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let settings = window.app_handle().state::<SettingsStore>().snapshot();
                 if settings.close_to_tray {
-                    if let Err(error) = window.hide() {
-                        log::warn!("could not hide the window: {error}");
+                    if let Some(webview) = window.app_handle().get_webview_window(window::LABEL) {
+                        window::hide(&webview);
                     }
                 } else {
                     window.app_handle().exit(0);
