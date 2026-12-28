@@ -45,6 +45,6 @@ git add -A && git commit -m "Prepare v0.3.4" && git tag v0.3.4 && git push origi
 
 `npm run release -- 0.3.4 --push` does the commit, tag and push for you using the drafted notes. The script needs a clean working tree.
 
-The tag push builds all platforms, creates one draft release, and publishes it when every build succeeds.
+The tag push builds all platforms, creates one draft release, and publishes it when every build succeeds. If GitHub has no macOS runner free or a runner drops out, `retry-lost-runners.yml` restarts the lost jobs, up to 12 attempts. A build that really fails is not retried.
 
 Use `npm run release -- 0.3.4 --dry-run` to inspect the release action without changing files.
