@@ -1,7 +1,24 @@
+use std::sync::Mutex;
+
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::window;
+
+/// Why the global shortcut could not be registered, shown in the tray's shortcut menu.
+static SHORTCUT_ERROR: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_shortcut_error(app: &AppHandle, error: Option<String>) {
+    *SHORTCUT_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = error;
+    crate::tray::refresh(app);
+}
+
+pub fn shortcut_error() -> Option<String> {
+    SHORTCUT_ERROR
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+}
 
 pub fn apply(app: &AppHandle, previous: Option<&str>, next: Option<&str>) -> Result<(), String> {
     if previous == next {
@@ -12,7 +29,7 @@ pub fn apply(app: &AppHandle, previous: Option<&str>, next: Option<&str>) -> Res
         Ok(()) => Ok(()),
         Err(error) => {
             if let Err(restore_error) = register(app, previous) {
-                crate::preferences::set_shortcut_error(app, Some(restore_error));
+                set_shortcut_error(app, Some(restore_error));
             }
             Err(error)
         }
