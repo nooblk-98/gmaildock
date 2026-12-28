@@ -76,7 +76,20 @@
         console.warn('Could not set GmailDock unread badge:', error);
       });
     }
-    new MutationObserver(syncUnreadCount).observe(document.body, { childList: true, subtree: true, characterData: true });
+    // Gmail changes the page constantly (typing, animations), so look at most every 500 ms
+    // instead of on every change. The first change still schedules a check, so a new count is
+    // reported within half a second.
+    const SYNC_DELAY_MS = 500;
+    let syncScheduled = false;
+    function scheduleSync() {
+      if (syncScheduled) return;
+      syncScheduled = true;
+      setTimeout(() => {
+        syncScheduled = false;
+        syncUnreadCount();
+      }, SYNC_DELAY_MS);
+    }
+    new MutationObserver(scheduleSync).observe(document.body, { childList: true, subtree: true, characterData: true });
     syncUnreadCount();
     setInterval(syncUnreadCount, 5000);
   }

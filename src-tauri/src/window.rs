@@ -41,9 +41,80 @@ pub fn toggle_window(app: &AppHandle) {
         return;
     };
     if window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false) {
-        let _ = window.hide();
+        hide(&window);
     } else {
         reveal(&window);
+    }
+}
+
+/// Hides the window to the tray and lets WebView2 give back memory while it is hidden.
+pub fn hide(window: &WebviewWindow) {
+    if let Err(error) = window.hide() {
+        log::warn!("could not hide the window: {error}");
+    }
+    set_low_memory(window, true);
+}
+
+/// Minimizing to the taskbar saves memory the same way hiding to the tray does; restoring the
+/// window brings it back. Called on resize, which is how Windows reports both.
+pub fn follow_minimized(window: &WebviewWindow) {
+    if window.is_minimized().unwrap_or(false) {
+        set_low_memory(window, true);
+    } else if window.is_visible().unwrap_or(false) {
+        set_low_memory(window, false);
+    }
+}
+
+/// Whether the main webview was last asked to keep less memory.
+static LOW_MEMORY: AtomicBool = AtomicBool::new(false);
+
+/// Asks WebView2 to keep less memory while the window is hidden. Unlike suspending the page,
+/// Gmail keeps running, so new mail notifications and the unread badge still work.
+/// Runtimes older than the API (WebView2 114) just log a warning and keep the default.
+fn set_low_memory(window: &WebviewWindow, low: bool) {
+    // Resizing reports the same state many times; only tell WebView2 about changes.
+    if LOW_MEMORY.swap(low, Ordering::Relaxed) == low {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let result = window.with_webview(move |webview| {
+            if let Err(error) = apply_memory_target(&webview, low) {
+                log::warn!("could not change the WebView2 memory target: {error}");
+            }
+        });
+        if let Err(error) = result {
+            log::warn!("could not reach the webview to change its memory target: {error}");
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (window, low);
+}
+
+#[cfg(windows)]
+fn apply_memory_target(
+    webview: &tauri::webview::PlatformWebview,
+    low: bool,
+) -> windows_core::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows_core::Interface;
+
+    let level = if low {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    // SAFETY: the controller comes from Tauri and is only used on the webview's own thread,
+    // inside with_webview.
+    unsafe {
+        webview
+            .controller()
+            .CoreWebView2()?
+            .cast::<ICoreWebView2_19>()?
+            .SetMemoryUsageTargetLevel(level)
     }
 }
 
@@ -85,6 +156,9 @@ pub fn create(app: &AppHandle, settings: AppSettings) -> tauri::Result<WebviewWi
 
     if let Err(error) = window.set_zoom(settings.zoom) {
         log::warn!("could not restore zoom: {error}");
+    }
+    if start_hidden {
+        set_low_memory(&window, true);
     }
 
     if show_on_load {
@@ -269,6 +343,7 @@ fn close_if_blank(app: &AppHandle, label: &str) {
 }
 
 fn reveal(window: &WebviewWindow) {
+    set_low_memory(window, false);
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();
