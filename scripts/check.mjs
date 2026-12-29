@@ -43,6 +43,20 @@ assert(
   'Gmail web content must receive HTML5 drag events (required for recipient chips on Windows)',
 );
 
+// Only jobs that lost their runner may be retried; a real failure must stay visible.
+const { decide } = await import('./retry-lost-runners.mjs');
+const run = { id: 7, conclusion: 'failure', run_attempt: 1 };
+const passed = { name: 'check', conclusion: 'success', steps: [{ conclusion: 'success' }] };
+const noRunner = { name: 'mac', conclusion: 'cancelled', steps: [] };
+const lostRunner = { name: 'mac', conclusion: 'failure', steps: [{ conclusion: 'success' }, { conclusion: null }] };
+const broken = { name: 'tests', conclusion: 'failure', steps: [{ conclusion: 'failure' }] };
+assert.equal(decide(run, [passed, noRunner], 7), 'retry');
+assert.equal(decide(run, [passed, lostRunner], 7), 'retry');
+assert.notEqual(decide(run, [lostRunner, broken], 7), 'retry', 'a real failure was retried');
+assert.notEqual(decide(run, [noRunner], 8), 'retry', 'an outdated run was retried');
+assert.notEqual(decide({ ...run, run_attempt: 12 }, [noRunner], 7), 'retry', 'retries never end');
+assert.notEqual(decide({ ...run, conclusion: 'cancelled' }, [noRunner], 7), 'retry', 'a cancelled run was retried');
+
 console.log('checks passed');
 
 const capability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/gmail.json', import.meta.url)));
