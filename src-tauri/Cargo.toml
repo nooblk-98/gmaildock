@@ -35,4 +35,4 @@ webview2-com = "0.39"
 windows-core = "0.62"
 # Reads whether the taskbar is light or dark, for the monochrome tray icon. Already a Tauri
 # dependency.
-windows-registry = "0.6"
+windows-registry = "0.101"
